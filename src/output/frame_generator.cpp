@@ -806,8 +806,10 @@ bool FrameGenerator::evaluate(VkCommandBuffer cmd, const MfgImages& images,
         }
         eval.jitterOffset[0] = 0.0f;
         eval.jitterOffset[1] = 0.0f;
-        eval.mvecScale[0] = 1.0f;
-        eval.mvecScale[1] = 1.0f;
+        // NVOF returns pixel displacement; DLSS-G expects motion vectors
+        // normalized to [-1, 1].
+        eval.mvecScale[0] = 1.0f / static_cast<float>(images.width);
+        eval.mvecScale[1] = 1.0f / static_cast<float>(images.height);
         eval.cameraPinholeOffset[0] = 0.0f;
         eval.cameraPinholeOffset[1] = 0.0f;
         eval.cameraPos[0] = 0.0f;

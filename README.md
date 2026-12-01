@@ -77,6 +77,11 @@ reaches a mailbox swapchain faster than the compositor can scan it out, so only
 the last frame is shown. The tradeoff is that the real source frame is delayed
 by up to one source interval (about 22 ms for 30 fps 3X).
 
+**Quality limit:** this is DLSS-G fed by capture-card optical flow, not by an
+engine. There is no real depth buffer, no HUD-less color buffer, and no UI-alpha
+buffer. Expect smearing on HUD/UI, disocclusions, and bad flow at cuts or very
+fast motion; 3X compounds this. 2X is the cleaner setting on captured content.
+
 Capture does not change the negotiated format. For HDR, load `sc0710` with
 `sw_tonemap=0 hdr_bgr24=0 zero_copy=0` and set `[capture] format = "p010"` for
 10-bit BT.2020/PQ 4:2:0, or use `zero_copy=1` with BGR24 for 8-bit 4:4:4.
