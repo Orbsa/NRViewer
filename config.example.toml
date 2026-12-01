@@ -1,0 +1,85 @@
+# NRViewer starter configuration.
+# Copy to ~/.config/NRViewer/config.toml and edit.
+# All values here are defaults; a missing key uses the built-in default.
+#
+# Capture card prerequisite for HDR (set in the kernel module options):
+#   sc0710 sw_tonemap=0 hdr_bgr24=1 zero_copy=1
+# On NixOS:
+#   boot.extraModprobeConfig = "options sc0710 sw_tonemap=0 hdr_bgr24=1 zero_copy=1";
+# zero_copy=1 is single-client; remove it if OBS/Discord must capture too.
+
+[capture]
+# /dev/video0 or a by-path link. Empty = first sc0710 node.
+device = "/dev/video0"
+# auto | bgr24 | yuyv | p010
+# auto follows the format the driver currently exposes. Set p010 with the
+# patched MK.2 driver for 10-bit BT.2020/PQ 4:2:0 HDR (requires zero_copy=0 on
+# the module); bgr24 gives 8-bit 4:4:4 HDR on the stock driver.
+format = "auto"
+width = 0          # 0 = source timing
+height = 0         # 0 = source timing
+fps = 0            # 0 = source timing
+buffers = 8
+# Process every Nth delivered buffer. 1 = all frames. Set 2 for a 30 fps game
+# running inside a 60 Hz console signal: V4L2 still delivers all 60 buffers (the
+# card DMA cannot be halved here), but the app skips the 25 MB copy, color
+# conversion, optical flow and frame generation for every other buffer.
+decimate = 1
+zero_copy = true   # only effective if the module was loaded with zero_copy=1
+hdr = "auto"       # auto | on | off
+# limited | full | auto (the current BGR24 HDR path reports limited)
+quantization = "auto"
+
+[audio]
+backend = "pipewire"   # pipewire | alsa | none
+# PipeWire source name; empty = match the sc0710 source
+source = ""
+alsa_device = "hw:0"
+delay_ms = 20
+av_offset_ms = 0
+volume = 0.30
+
+[display]
+output = "DP-3"        # connector name; empty = compositor primary
+fullscreen = true
+hdr = "auto"           # auto | on | off
+refresh = 240          # 0 = compositor current
+present = "mailbox"    # mailbox | immediate | fifo_relaxed | fifo
+vrr = true
+# HDR metadata used when the source has no mastering info
+mastering_nits = 1000
+paper_white_nits = 203
+tonemap = "bt2390"     # SDR fallback: bt2390 | reinhard | none
+
+[neural]
+# Not wired in 0.1; the app warns and continues without NR.
+enabled = false
+backend = "off"            # off | dlss5-helper | tensorrt
+# NR working resolution. 1080p is the real-time default; 4K is ~30 ms/frame.
+size = "1080p"             # 1080p | 1440p | 4k | source
+dll = ""                   # nvngx_dlssnr.dll path; empty = discover local Veyra
+helper = ""                # dlssnr-helper path; empty = PATH/discovery
+runner = ""                # wine/Proton runner path; empty = auto
+preset = "natural"         # native | natural | cinematic
+intensity = 1.0
+
+[mfg]
+# Native Vulkan DLSS-G. "off" skips NGX entirely; G reports unavailable.
+backend = "ngx-dlssg"      # off | ngx-dlssg
+mode = "off"               # off | fixed; use G to cycle at runtime
+multiplier = 3             # fixed start: 2 = 2X, 3 = 3X
+flow = "4k"                # NVOF input is 4K with a 4x4 output grid
+# Intermediate frames are presented before the current source frame; a display
+# above 60 Hz is required for them not to be dropped by the compositor.
+late_policy = "drop-generated"
+
+[stats]
+log_interval_s = 5
+overlay = false
+
+[keys]
+quit = "Escape"
+fullscreen = "F11"
+toggle_neural = "n"
+cycle_mfg = "m"
+cycle_hdr = "h"

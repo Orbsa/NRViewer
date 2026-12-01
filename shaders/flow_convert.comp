@@ -1,0 +1,63 @@
+#version 450
+
+// Decode NVOF output (raw R16G16 bits), apply a sub-pixel deadzone, and
+// bilinearly upsample the flow grid to a full-resolution DLSS-G motion-vector
+// image. The flow format is a compile-time choice: the driver has been observed
+// to mispredict a specialization-constant format branch and emit NaN.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rg16ui) uniform readonly highp uimage2D srcFlow;
+layout(set = 0, binding = 1, rg16f) uniform writeonly highp image2D dstMVec;
+
+layout(push_constant) uniform Push {
+    uint grid;
+    uint srcW;
+    uint srcH;
+    uint dstW;
+    uint dstH;
+    float deadzone;
+} pc;
+
+#ifndef FLOW_FIXED5
+#error "compile with -DFLOW_FIXED5=1 (R16G16_SFIXED5_NV) or -DFLOW_FIXED5=0 (R16G16_SFLOAT)"
+#endif
+
+vec2 decodeFlow(uvec2 raw) {
+#if FLOW_FIXED5
+    int ix = int(raw.x);
+    int iy = int(raw.y);
+    if (ix > 32767) ix -= 65536;
+    if (iy > 32767) iy -= 65536;
+    return vec2(float(ix), float(iy)) * (1.0 / 32.0);
+#else
+    return unpackHalf2x16(raw.x | (raw.y << 16));
+#endif
+}
+
+vec2 sampleFlow(ivec2 p) {
+    p = clamp(p, ivec2(0), ivec2(int(pc.srcW), int(pc.srcH)) - 1);
+    vec2 v = decodeFlow(imageLoad(srcFlow, p).xy);
+    if (dot(v, v) < pc.deadzone * pc.deadzone) return vec2(0.0);
+    return v;
+}
+
+void main() {
+    ivec2 dst = ivec2(gl_GlobalInvocationID.xy);
+    if (dst.x >= int(pc.dstW) || dst.y >= int(pc.dstH)) return;
+
+    vec2 v;
+    if (pc.grid > 1u) {
+        vec2 f = (vec2(dst) + vec2(0.5)) / float(pc.grid) - vec2(0.5);
+        ivec2 p0 = ivec2(floor(f));
+        vec2 w = f - vec2(p0);
+        vec2 v00 = sampleFlow(p0);
+        vec2 v10 = sampleFlow(p0 + ivec2(1, 0));
+        vec2 v01 = sampleFlow(p0 + ivec2(0, 1));
+        vec2 v11 = sampleFlow(p0 + ivec2(1, 1));
+        v = mix(mix(v00, v10, w.x), mix(v01, v11, w.x), w.y);
+    } else {
+        v = sampleFlow(dst);
+    }
+    imageStore(dstMVec, dst, vec4(v, 0.0, 1.0));
+}

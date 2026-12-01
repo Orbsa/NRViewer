@@ -1,0 +1,6 @@
+/result
+/build
+/build-debug
+/build-local
+/.direnv
+/compile_commands.json

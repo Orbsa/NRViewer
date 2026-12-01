@@ -1,0 +1,42 @@
+#version 450
+
+// Convert the linear FP16 presentation image into an 8-bit display-referred
+// image for NV optical flow. PQ is used for HDR so the flow sees perceptual
+// contrast across the whole 0..10000-nit range; sRGB is used for SDR.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba16f) uniform readonly image2D srcColor;
+// The NVOF input image is BGRA8 on this driver and RGBA8 elsewhere. Leave the
+// storage image format unknown so the view's format decides the channel order.
+layout(set = 0, binding = 1) uniform writeonly image2D dstFlow;
+
+layout(push_constant) uniform Push {
+    uint width;
+    uint height;
+    uint hdr;
+} pc;
+
+vec3 srgbEncode(vec3 c) {
+    vec3 low = c * 12.92;
+    vec3 high = 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(low, high, step(vec3(0.0031308), c));
+}
+
+vec3 pqEncode(vec3 linear) {
+    const float m1 = 0.1593017578125;
+    const float m2 = 78.84375;
+    const float c1 = 0.8359375;
+    const float c2 = 18.8515625;
+    const float c3 = 18.6875;
+    vec3 p = pow(max(linear, vec3(0.0)), vec3(m1));
+    return pow((c1 + c2 * p) / (1.0 + c3 * p), vec3(m2));
+}
+
+void main() {
+    uvec2 p = gl_GlobalInvocationID.xy;
+    if (p.x >= pc.width || p.y >= pc.height) return;
+    vec3 c = imageLoad(srcColor, ivec2(p)).rgb;
+    c = pc.hdr != 0u ? pqEncode(c) : srgbEncode(c);
+    imageStore(dstFlow, ivec2(p), vec4(clamp(c, 0.0, 1.0), 1.0));
+}
