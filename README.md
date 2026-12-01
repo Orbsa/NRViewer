@@ -71,6 +71,12 @@ presented FPS so MFG is measurable. MFG output is constrained by the display: a
 `capture.decimate = 2` fits 2X on a 60 Hz display. With a slower surface the
 compositor/mailbox drops generated frames.
 
+Generated frames are paced across the source interval instead of being
+submitted back-to-back. This is what makes them visible: a burst of frames
+reaches a mailbox swapchain faster than the compositor can scan it out, so only
+the last frame is shown. The tradeoff is that the real source frame is delayed
+by up to one source interval (about 22 ms for 30 fps 3X).
+
 Capture does not change the negotiated format. For HDR, load `sc0710` with
 `sw_tonemap=0 hdr_bgr24=0 zero_copy=0` and set `[capture] format = "p010"` for
 10-bit BT.2020/PQ 4:2:0, or use `zero_copy=1` with BGR24 for 8-bit 4:4:4.
@@ -127,10 +133,11 @@ config.example.toml         commented configuration
 - **Live viewer** measured 59.9 fps at 4K with a 10-bit HDR10 PQ swapchain
   (`A2B10G10R10`, ST2084), 1–3 ms renderer time, and 48 kHz stereo audio
   (`read == written`, startup underruns only).
-- **Live MFG** measured with native Vulkan DLSS-G: at 4K60 source, 2X produced
-  ≈115 presents/s and 3X ≈173 presents/s (display-limited/mailbox), with NV
-  optical flow at 960×540 and DLSS-G evaluating on the 4K FP16 color image.
-  The NATIVE path is unchanged when `G` is Disabled.
+- **Live MFG** measured with native Vulkan DLSS-G: a 30 fps P010 source at 4K
+  produces a 60 fps display cadence at 2X and ~90 fps at 3X, with NV optical
+  flow at 960×540 and DLSS-G evaluating on the 4K FP16 color image. Screen
+  capture at 120 Hz confirms the changed intervals (native ≈4 capture frames,
+  2X ≈2, 3X ≈1–3). The NATIVE path is unchanged when `G` is Disabled.
 - **Remaining:** DLSS 5 NR integration. There is no NR toggle; the config schema
   and research are present, and the viewer warns then continues without NR.
 

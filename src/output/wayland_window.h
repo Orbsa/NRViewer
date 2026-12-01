@@ -175,6 +175,7 @@ class WaylandWindow {
     std::size_t osd_next_ = 0;
     bool osd_visible_ = false;
     std::function<void(KeyAction)> key_handler_;
+    std::array<bool, 256> keys_down_{};
     std::vector<Output> outputs_;
     wl_output* desired_output_ = nullptr;
     std::string desired_output_name_;

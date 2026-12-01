@@ -761,10 +761,13 @@ bool FrameGenerator::evaluate(VkCommandBuffer cmd, const MfgImages& images,
     }
     auto* params = reinterpret_cast<NVSDK_NGX_Parameter*>(ngx_params_);
     auto* feature = reinterpret_cast<NVSDK_NGX_Handle*>(ngx_feature_);
-    const std::uint32_t count = std::min<std::uint32_t>(
+    const std::uint32_t total = std::min<std::uint32_t>(
         multiplier, max_multiplier_);
+    // SDK semantics: multiFrameCount is the number of *intermediate* frames
+    // (1 = 2X, 2 = 3X), not the total multiplier.
+    const std::uint32_t intermediate = total - 1;
 
-    for (std::uint32_t index = 1; index < count; ++index) {
+    for (std::uint32_t index = 1; index <= intermediate; ++index) {
         NVSDK_NGX_Resource_VK color = NVSDK_NGX_Create_ImageView_Resource_VK(
             images.color_view[color_index], images.color[color_index],
             {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}, images.color_format,
@@ -789,7 +792,7 @@ bool FrameGenerator::evaluate(VkCommandBuffer cmd, const MfgImages& images,
         resources.pOutputInterpFrame = &output;
 
         NVSDK_NGX_DLSSG_Opt_Eval_Params eval{};
-        eval.multiFrameCount = count;
+        eval.multiFrameCount = intermediate;
         eval.multiFrameIndex = index;
         for (std::uint32_t row = 0; row < 4; ++row) {
             for (std::uint32_t col = 0; col < 4; ++col) {
@@ -860,7 +863,7 @@ bool FrameGenerator::evaluate(VkCommandBuffer cmd, const MfgImages& images,
     ready.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     ready.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     ready.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
-    for (std::uint32_t i = 0; i < count - 1; ++i) {
+    for (std::uint32_t i = 0; i < intermediate; ++i) {
         ready.image = images.generated[i];
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr,

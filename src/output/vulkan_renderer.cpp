@@ -2,12 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <format>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <vulkan/vulkan.h>
@@ -1477,6 +1479,19 @@ bool VulkanRenderer::render(const VideoFrame& frame, std::string& error) {
     color_index_ = next_color_index_;
     next_color_index_ ^= 1u;
 
+    // V4L2 timestamps are the source cadence after capture decimation. MFG
+    // must spread generated frames over that interval; presenting them
+    // back-to-back makes the compositor discard all but the last one.
+    if (frame.timestamp > 0.0 && last_source_timestamp_ > 0.0) {
+        const double delta = frame.timestamp - last_source_timestamp_;
+        if (delta > 0.002 && delta < 0.25) {
+            source_interval_s_ =
+                source_interval_s_ > 0.0
+                    ? source_interval_s_ * 0.75 + delta * 0.25
+                    : delta;
+        }
+    }
+
     const bool mfg_enabled = mfg_available_ && mfg_mode_ > 0;
     const bool mfg_active = mfg_enabled && has_previous_;
     const bool flow_active =
@@ -1680,15 +1695,30 @@ bool VulkanRenderer::render(const VideoFrame& frame, std::string& error) {
     if (mfg_generated) {
         const std::uint32_t generated =
             static_cast<std::uint32_t>(mfg_mode_);
+        const double source_interval =
+            source_interval_s_ > 0.0 ? source_interval_s_ : 1.0 / 60.0;
+        const double output_interval =
+            std::max(0.001, source_interval / double(multiplier));
+        const auto start = std::chrono::steady_clock::now();
         for (std::uint32_t i = 0; i < generated; ++i) {
+            if (i != 0) {
+                std::this_thread::sleep_until(
+                    start + std::chrono::duration<double>(i * output_interval));
+            }
             if (!present_image(generated_images_[i].view, frame.hdr, error)) {
                 return false;
             }
         }
+        // Delay the real source frame until the generated frames have had
+        // their share of the source interval. The next source frame then
+        // arrives one output interval later.
+        std::this_thread::sleep_until(
+            start + std::chrono::duration<double>(generated * output_interval));
     }
     if (!present_image(color_images_[color_index_].view, frame.hdr, error)) {
         return false;
     }
+    last_source_timestamp_ = frame.timestamp;
     has_previous_ = true;
     return true;
 }

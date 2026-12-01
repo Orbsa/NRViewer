@@ -117,6 +117,8 @@ class VulkanRenderer {
     std::uint32_t color_index_ = 0;
     std::uint32_t next_color_index_ = 1;
     bool has_previous_ = false;
+    double last_source_timestamp_ = 0.0;
+    double source_interval_s_ = 0.0;
 
     VkSampler sampler_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout compute_layout_ = VK_NULL_HANDLE;

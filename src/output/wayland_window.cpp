@@ -350,18 +350,33 @@ void WaylandWindow::keyboard_keymap(void*, wl_keyboard*, std::uint32_t, int fd,
     if (fd >= 0) close(fd);
 }
 
-void WaylandWindow::keyboard_enter(void*, wl_keyboard*, std::uint32_t,
-                                   wl_surface*, wl_array*) {}
+void WaylandWindow::keyboard_enter(void* data, wl_keyboard*, std::uint32_t,
+                                   wl_surface*, wl_array*) {
+    static_cast<WaylandWindow*>(data)->keys_down_.fill(false);
+}
 
-void WaylandWindow::keyboard_leave(void*, wl_keyboard*, std::uint32_t,
-                                   wl_surface*) {}
+void WaylandWindow::keyboard_leave(void* data, wl_keyboard*, std::uint32_t,
+                                   wl_surface*) {
+    static_cast<WaylandWindow*>(data)->keys_down_.fill(false);
+}
 
 void WaylandWindow::keyboard_key(void* data, wl_keyboard*, std::uint32_t,
                                  std::uint32_t, std::uint32_t key,
                                  std::uint32_t state) {
     auto* self = static_cast<WaylandWindow*>(data);
     constexpr std::uint32_t kPressed = 1;
-    if (state != kPressed) return;
+    if (key < self->keys_down_.size()) {
+        if (state == 0) {
+            self->keys_down_[key] = false;
+            return;
+        }
+        // Wayland repeats pressed keys at the keyboard repeat rate. Act once
+        // per physical press so G cycles one step instead of racing.
+        if (self->keys_down_[key]) return;
+        self->keys_down_[key] = true;
+    } else if (state != kPressed) {
+        return;
+    }
 
     // Linux evdev keycodes.
     KeyAction action{};
