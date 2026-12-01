@@ -45,8 +45,10 @@ struct DisplayConfig {
 };
 
 struct NeuralConfig {
-    bool enabled = true;
-    std::string backend = "dlss5-helper";
+    // Reserved for the unimplemented DLSS 5 NR path. Do not advertise this as
+    // available until an NR bridge exists.
+    bool enabled = false;
+    std::string backend = "off";
     std::string size = "1080p";
     std::string dll;
     std::string helper;
@@ -57,8 +59,8 @@ struct NeuralConfig {
 
 struct MfgConfig {
     std::string backend = "ngx-dlssg";
-    std::string mode = "auto";
-    std::uint32_t multiplier = 4;
+    std::string mode = "off";
+    std::uint32_t multiplier = 3;
     std::string flow = "4k";
     std::string late_policy = "drop-generated";
 };

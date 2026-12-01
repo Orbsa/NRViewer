@@ -52,9 +52,10 @@ paper_white_nits = 203
 tonemap = "bt2390"     # SDR fallback: bt2390 | reinhard | none
 
 [neural]
-# Not wired in 0.1; the app warns and continues without NR.
+# DLSS 5 NR is not implemented. This section is reserved; leaving it disabled
+# avoids a startup warning. There is no runtime NR toggle.
 enabled = false
-backend = "off"            # off | dlss5-helper | tensorrt
+backend = "off"            # reserved: off | dlss5-helper | tensorrt
 # NR working resolution. 1080p is the real-time default; 4K is ~30 ms/frame.
 size = "1080p"             # 1080p | 1440p | 4k | source
 dll = ""                   # nvngx_dlssnr.dll path; empty = discover local Veyra
@@ -77,9 +78,5 @@ late_policy = "drop-generated"
 log_interval_s = 5
 overlay = false
 
-[keys]
-quit = "Escape"
-fullscreen = "F11"
-toggle_neural = "n"
-cycle_mfg = "m"
-cycle_hdr = "h"
+# Keyboard controls are fixed: G cycles MFG, I info, 9/0 volume, M mute,
+# Space pause, F fullscreen, Q/Esc quit. Key remapping is not implemented.

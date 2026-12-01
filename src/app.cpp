@@ -72,15 +72,15 @@ std::string App::info_text() const {
         "mode: {}{}\n"
         "source: {}\n"
         "output: {}x{} {}\n"
-        "fps: {:.1f}    render: {:.2f} ms\n"
+        "fps: src {:.1f} -> out {:.1f}    render: {:.2f} ms\n"
         "audio: {:.0f}%{}    seq: {}\n"
         "mfg: {}\n"
         "state: {}\n"
         "keys: G gen  I info  9/0 vol  M mute  Space pause  F full  Q quit",
         mode,
         paused_ ? " (paused)" : "", source, output_width_, output_height_,
-        hdr_output_ ? "HDR10" : "SDR", fps_, render_avg_ms_, volume_ * 100.0,
-        muted_ ? " (muted)" : "", capture_sequence_, mfg,
+        hdr_output_ ? "HDR10" : "SDR", fps_, present_fps_, render_avg_ms_,
+        volume_ * 100.0, muted_ ? " (muted)" : "", capture_sequence_, mfg,
         paused_ ? "PAUSED" : "playing");
 }
 
@@ -410,6 +410,7 @@ int App::run() {
             render_avg_ms_ =
                 render_calls ? render_total_ms / double(render_calls) : 0.0;
             fps_ = fps;
+            present_fps_ = present_fps;
             log::info(
                 "stats: source={} sourceFps={:.2f} presents={} presentFps={:.2f} "
                 "mfgMode={} captureSeq={} loops={} pollAvg={:.2f} pollMax={:.2f} "

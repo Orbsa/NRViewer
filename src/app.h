@@ -44,6 +44,7 @@ class App {
     std::uint64_t rendered_ = 0;
     std::uint64_t capture_sequence_ = 0;
     double fps_ = 0.0;
+    double present_fps_ = 0.0;
     double render_avg_ms_ = 0.0;
     double volume_ = 0.30;
     double saved_volume_ = 0.30;
