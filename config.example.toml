@@ -65,11 +65,10 @@ preset = "natural"         # native | natural | cinematic
 intensity = 1.0
 
 [mfg]
-# Native Vulkan DLSS-G. "off" skips NGX entirely; G reports unavailable.
-backend = "ngx-dlssg"      # off | ngx-dlssg
+# NVIDIA VFX SDK Video Frame Generation (VFG). "off" disables it.
+backend = "vfg"            # off | vfg
 mode = "off"               # off | fixed; use G to cycle at runtime
 multiplier = 3             # fixed start: 2 = 2X, 3 = 3X
-flow = "4k"                # NVOF input is 4K with a 4x4 output grid
 # Intermediate frames are presented before the current source frame; a display
 # above 60 Hz is required for them not to be dropped by the compositor.
 late_policy = "drop-generated"

@@ -58,7 +58,7 @@ struct NeuralConfig {
 };
 
 struct MfgConfig {
-    std::string backend = "ngx-dlssg";
+    std::string backend = "vfg";
     std::string mode = "off";
     std::uint32_t multiplier = 3;
     std::string flow = "4k";

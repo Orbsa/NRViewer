@@ -57,12 +57,12 @@ std::string App::info_text() const {
                              frame->hdr ? "HDR PQ" : "SDR");
     }
 
-    std::string mfg = "unavailable (DLSS-G not initialized)";
+    std::string mfg = "unavailable (VFG not initialized)";
     if (mfg_available_) {
         mfg = mfg_mode_ == 0
                   ? (mfg_max_mode_ >= 2 ? "Disabled (G: 2X/3X)"
                                         : "Disabled (G: 2X)")
-                  : std::format("{}X (DLSS-G)", mfg_mode_ + 1);
+                  : std::format("{}X (VFG)", mfg_mode_ + 1);
     }
 
     const std::string mode =
@@ -142,7 +142,7 @@ void App::handle_key(KeyAction action, WaylandWindow& window) {
             return;
         case KeyAction::CycleMfg: {
             if (!mfg_available_ || renderer_ == nullptr || mfg_max_mode_ == 0) {
-                show_message(window, "MFG unavailable: DLSS-G not initialized", 2.5);
+                show_message(window, "MFG unavailable: VFG not initialized", 2.5);
                 return;
             }
             mfg_mode_ = (mfg_mode_ + 1) % (mfg_max_mode_ + 1);

@@ -28,6 +28,11 @@ vec3 pqEncode(vec3 linear) {
 
 void main() {
     vec3 c = texture(src, clamp(uv, 0.0, 1.0)).rgb * pc.exposure;
+    if (pc.sourceHdr == 2u) {
+        // VFG output is already display-encoded (PQ for HDR, sRGB for SDR).
+        outColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+        return;
+    }
     if (pc.outputHdr != 0u) {
         // SDR paper white sits at 100 nits in a 10000-nit PQ container.
         if (pc.sourceHdr == 0u) c *= 0.01;

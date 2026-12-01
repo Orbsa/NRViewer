@@ -7,6 +7,7 @@
 #include <vulkan/vulkan.h>
 
 #include "output/frame_generator.h"
+#include "output/vfg_generator.h"
 #include "output/video_frame.h"
 
 struct wl_display;
@@ -68,8 +69,13 @@ class VulkanRenderer {
     bool create_present_pipeline(std::string& error);
     void destroy_present_pipeline();
     bool set_hdr_metadata();
-    bool present_image(VkImageView view, bool source_hdr, std::string& error);
+    bool present_image(VkImageView view, std::uint32_t source_mode,
+                       std::string& error);
     VkDescriptorSet present_set_for(VkImageView view) const;
+    bool ensure_vfg_images(std::uint32_t width, std::uint32_t height,
+                           bool hdr, std::string& error);
+    bool upload_vfg(const VfgFrameView& frame, std::string& error);
+    bool render_vfg(const VideoFrame& frame, std::string& error);
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkSurfaceKHR surface_ = VK_NULL_HANDLE;
@@ -125,8 +131,20 @@ class VulkanRenderer {
     VkDescriptorSetLayout present_layout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptor_pool_ = VK_NULL_HANDLE;
     VkDescriptorSet compute_sets_[2]{VK_NULL_HANDLE, VK_NULL_HANDLE};
-    VkDescriptorSet present_sets_[4]{};
-    VkImageView present_views_[4]{};
+    VkDescriptorSet present_sets_[5]{};
+    VkImageView present_views_[5]{};
+
+    VfgGenerator vfg_;
+    bool mfg_requested_ = false;
+    bool vfg_available_ = false;
+    bool vfg_hdr_ = false;
+    Image2D vfg_image_{};
+    VkFormat vfg_format_ = VK_FORMAT_UNDEFINED;
+    VkBuffer vfg_staging_ = VK_NULL_HANDLE;
+    VkDeviceMemory vfg_staging_memory_ = VK_NULL_HANDLE;
+    void* vfg_staging_mapped_ = nullptr;
+    VkDeviceSize vfg_staging_size_ = 0;
+    bool vfg_image_initialized_ = false;
 
     VkPipeline compute_pipeline_ = VK_NULL_HANDLE;
     VkPipelineLayout compute_pipeline_layout_ = VK_NULL_HANDLE;

@@ -1,10 +1,12 @@
 # NRViewer — architecture and build plan
 
-Status: **live 10-bit HDR capture → audio → native DLSS-G MFG implemented**.
+Status: **live 10-bit HDR capture → audio → NVIDIA VFG 2X/3X implemented**.
 The current binary captures 4K60 P010 HDR (or BGR24/YUYV from the stock driver),
 presents fullscreen via Vulkan/Wayland with a 10-bit HDR10 swapchain, plays
-capture audio, and runs native Vulkan DLSS-G 2X/3X MFG with NV optical flow. NR
-remains a separate milestone and is explicitly warned as not wired.
+capture audio, and interpolates the final RGB frames with NVIDIA VFX SDK Video
+Frame Generation. The old DLSS-G/NVOF path and its notes below are retained as
+research history; it is not initialized by the current build. NR remains a
+separate milestone and is explicitly warned as not wired.
 
 Target: a minimal Linux viewer that takes the Elgato 4K60 Pro MK.2 input, presents it
 with HDR and minimal latency, plays the capture-card audio, and can apply the two
@@ -21,7 +23,7 @@ Multi Frame Generation (MFG)** — on an RTX 5090.
 - Native Vulkan rendering and HDR presentation on Wayland/Hyprland.
 - Low-latency A/V playback from the capture card.
 - Optional NR at a configurable working resolution (default 1080p).
-- Optional MFG at 2X/3X through native Vulkan NGX DLSS-G with NV optical flow.
+- Optional MFG at 2X/3X through NVIDIA VFX SDK VFG (final-frame video interpolation).
 - One TOML config file under `~/.config/NRViewer/`.
 - Keyboard-only minimal controls; no settings UI.
 
@@ -198,7 +200,8 @@ not required for this viewer because video is always streaming.
 | 4K60 SDR capture | Works | YUYV, but default software tonemap drops to ~26 fps |
 | HDR presentation on Hyprland | Works for the user | Need `wp_color_manager_v1` or `cm_fs_passthrough` in the app |
 | Capture audio | Present in PipeWire | Needs end-to-end validation |
-| Native Vulkan DLSS-G 2X/3X | **Works** | 6× hardware max; app exposes 2X/3X, 4K FP16 HDR create/eval proven |
+| NVIDIA VFX VFG 2X/3X | **Works** | Linux wheel + model; 4K RGB10A2, VFG High ≈8–9 ms/intermediate |
+| Native Vulkan DLSS-G 2X/3X | Legacy research | Replaced by VFG; kept out of the active path |
 | NR at 1080p | **Works** via DLSS5VKLayer/Wine | ~9–10 ms/frame |
 | NR at 4K | Works, but ~30 ms/frame | Not 60 fps; optional |
 | NR → MFG in one graph | **Not available off the shelf** | Requires an NR bridge; main engineering risk |

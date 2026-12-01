@@ -18,6 +18,7 @@
   tomlplusplus,
   linuxHeaders,
   dlss-sdk,
+  vfx-sdk,
 }:
 
 stdenv.mkDerivation (finalAttrs: {
@@ -61,6 +62,7 @@ stdenv.mkDerivation (finalAttrs: {
     alsa-lib
     cairo
     dlss-sdk
+    vfx-sdk
   ];
 
   cmakeFlags = [
@@ -77,12 +79,15 @@ stdenv.mkDerivation (finalAttrs: {
     "-DNRVIEWER_NGX_INCLUDE_DIR=${dlss-sdk}/include"
     "-DNRVIEWER_NGX_LIBRARY=${dlss-sdk}/lib/Linux_x86_64/libnvsdk_ngx.a"
     "-DNRVIEWER_NGX_RUNTIME_DIR=${dlss-sdk}/lib/Linux_x86_64/rel"
+    "-DNRVIEWER_VFX_LIB_DIR=${vfx-sdk}/lib"
   ];
 
   doCheck = false;
 
   postFixup = ''
-    wrapProgram $out/bin/nrviewer --prefix LD_LIBRARY_PATH : /run/opengl-driver/lib
+    wrapProgram $out/bin/nrviewer \
+      --prefix LD_LIBRARY_PATH : /run/opengl-driver/lib \
+      --prefix LD_LIBRARY_PATH : ${vfx-sdk}/lib
   '';
 
   meta = {

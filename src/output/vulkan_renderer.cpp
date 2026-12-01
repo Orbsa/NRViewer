@@ -459,11 +459,11 @@ bool VulkanRenderer::create_device(wl_display* display, wl_surface* surface,
     VkDescriptorPoolSize sizes[] = {
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2},
         {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 5},
     };
     VkDescriptorPoolCreateInfo pool_create{};
     pool_create.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool_create.maxSets = 6;
+    pool_create.maxSets = 7;
     pool_create.poolSizeCount = 3;
     pool_create.pPoolSizes = sizes;
     result = vkCreateDescriptorPool(device_, &pool_create, nullptr,
@@ -486,9 +486,10 @@ bool VulkanRenderer::create_device(wl_display* display, wl_surface* surface,
                             result_text(result));
         return false;
     }
-    set_info.descriptorSetCount = 4;
-    const VkDescriptorSetLayout present_layouts[4] = {
-        present_layout_, present_layout_, present_layout_, present_layout_};
+    set_info.descriptorSetCount = 5;
+    const VkDescriptorSetLayout present_layouts[5] = {
+        present_layout_, present_layout_, present_layout_, present_layout_,
+        present_layout_};
     set_info.pSetLayouts = present_layouts;
     result = vkAllocateDescriptorSets(device_, &set_info, present_sets_);
     if (result != VK_SUCCESS) {
@@ -513,24 +514,12 @@ bool VulkanRenderer::initialize(wl_display* display, wl_surface* surface,
     if (!create_instance(error)) return false;
     if (!create_device(display, surface, error)) return false;
 
+    // VFG is the capture-path frame generator. The NGX/NVOF backend is not
+    // initialized here: it requires engine depth/motion data that a capture
+    // card cannot provide and produced visible artifacts on this content.
+    mfg_requested_ = enable_mfg;
     if (enable_mfg) {
-        const char* runtime_dir = nullptr;
-#if defined(NRVIEWER_NGX_RUNTIME_DIR)
-        runtime_dir = NRVIEWER_NGX_RUNTIME_DIR;
-#else
-        runtime_dir = std::getenv("NRVIEWER_NGX_RUNTIME_DIR");
-#endif
-        std::string ngx_error;
-        if (frame_generator_.initialize(instance_, physical_, device_, queue_,
-                                        queue_family_, optical_queue_,
-                                        optical_queue_family_, runtime_dir,
-                                        ngx_error)) {
-            mfg_supported_ = true;
-            mfg_max_mode_ = static_cast<int>(
-                std::min<std::uint32_t>(2, frame_generator_.max_multiplier() - 1));
-        } else {
-            log::warn("mfg: {}", ngx_error);
-        }
+        log::info("mfg: NVIDIA VFG backend");
     }
     return true;
 }
@@ -1004,6 +993,22 @@ void VulkanRenderer::destroy_images() {
         flow_raw_uint_view_ = VK_NULL_HANDLE;
     }
     destroy(flow_raw_image_);
+    destroy(vfg_image_);
+    if (vfg_staging_mapped_ != nullptr && vfg_staging_memory_ != VK_NULL_HANDLE) {
+        vkUnmapMemory(device_, vfg_staging_memory_);
+        vfg_staging_mapped_ = nullptr;
+    }
+    if (vfg_staging_ != VK_NULL_HANDLE) {
+        vkDestroyBuffer(device_, vfg_staging_, nullptr);
+        vfg_staging_ = VK_NULL_HANDLE;
+    }
+    if (vfg_staging_memory_ != VK_NULL_HANDLE) {
+        vkFreeMemory(device_, vfg_staging_memory_, nullptr);
+        vfg_staging_memory_ = VK_NULL_HANDLE;
+    }
+    vfg_staging_size_ = 0;
+    vfg_available_ = false;
+    vfg_image_initialized_ = false;
     for (VkImageView& view : present_views_) view = VK_NULL_HANDLE;
     mfg_images_ = {};
     image_width_ = 0;
@@ -1125,6 +1130,62 @@ bool VulkanRenderer::ensure_images(std::uint32_t width, std::uint32_t height,
         mfg_images_.flow_height = height / frame_generator_.flow_grid();
     }
 
+    // VFG is a CUDA-side video interpolator. Its input/output are staged
+    // through pinned host memory, then uploaded into this sampled image.
+    if (mfg_requested_ && !vfg_available_) {
+        std::string vfg_error;
+        if (vfg_.initialize(width, height, hdr_output_, vfg_error)) {
+            vfg_hdr_ = hdr_output_;
+            vfg_format_ = vfg_hdr_ ? VK_FORMAT_A2B10G10R10_UNORM_PACK32
+                                   : VK_FORMAT_B8G8R8A8_UNORM;
+            if (!create_image(vfg_image_, vfg_format_, width, height,
+                              VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                  VK_IMAGE_USAGE_SAMPLED_BIT,
+                              vfg_format_, false, false, false, error)) {
+                return false;
+            }
+            VkBufferCreateInfo staging_info{};
+            staging_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            staging_info.size = static_cast<VkDeviceSize>(width) * height * 4;
+            staging_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            staging_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            if (vkCreateBuffer(device_, &staging_info, nullptr,
+                               &vfg_staging_) != VK_SUCCESS) {
+                error = "vkCreateBuffer(vfg staging) failed";
+                return false;
+            }
+            VkMemoryRequirements requirements{};
+            vkGetBufferMemoryRequirements(device_, vfg_staging_, &requirements);
+            VkMemoryAllocateInfo allocation{};
+            allocation.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            allocation.allocationSize = requirements.size;
+            allocation.memoryTypeIndex = find_memory_type(
+                physical_, requirements.memoryTypeBits,
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            if (allocation.memoryTypeIndex ==
+                std::numeric_limits<std::uint32_t>::max()) {
+                error = "no host-visible memory type for VFG staging";
+                return false;
+            }
+            if (vkAllocateMemory(device_, &allocation, nullptr,
+                                 &vfg_staging_memory_) != VK_SUCCESS ||
+                vkBindBufferMemory(device_, vfg_staging_, vfg_staging_memory_, 0) !=
+                    VK_SUCCESS ||
+                vkMapMemory(device_, vfg_staging_memory_, 0, VK_WHOLE_SIZE, 0,
+                            &vfg_staging_mapped_) != VK_SUCCESS) {
+                error = "VFG staging allocation failed";
+                return false;
+            }
+            vfg_staging_size_ = staging_info.size;
+            vfg_available_ = true;
+            log::info("vfg: engine ready {}x{} {} mode=medium",
+                      width, height, vfg_hdr_ ? "RGB10A2" : "BGRA8");
+        } else {
+            log::warn("vfg: unavailable: {}", vfg_error);
+        }
+    }
+
     VkDescriptorBufferInfo buffer_info{};
     buffer_info.buffer = input_buffer_;
     buffer_info.offset = 0;
@@ -1178,6 +1239,21 @@ bool VulkanRenderer::ensure_images(std::uint32_t width, std::uint32_t height,
         vkUpdateDescriptorSets(device_, 1, &present_write, 0, nullptr);
         present_views_[2 + i] = generated_images_[i].view;
     }
+    if (vfg_image_.view != VK_NULL_HANDLE) {
+        VkDescriptorImageInfo info{};
+        info.sampler = sampler_;
+        info.imageView = vfg_image_.view;
+        info.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        VkWriteDescriptorSet write{};
+        write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        write.dstSet = present_sets_[4];
+        write.dstBinding = 0;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        write.pImageInfo = &info;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        present_views_[4] = vfg_image_.view;
+    }
 
     VkResult result = vkResetFences(device_, 1, &fence_);
     if (result != VK_SUCCESS) {
@@ -1226,6 +1302,8 @@ bool VulkanRenderer::ensure_images(std::uint32_t width, std::uint32_t height,
         to_general(mvec_image_.image, VK_IMAGE_ASPECT_COLOR_BIT);
     if (depth_image_.image != VK_NULL_HANDLE)
         to_general(depth_image_.image, VK_IMAGE_ASPECT_DEPTH_BIT);
+    if (vfg_image_.image != VK_NULL_HANDLE)
+        to_general(vfg_image_.image, VK_IMAGE_ASPECT_COLOR_BIT);
 
     if (mfg_supported_) {
         if (!frame_generator_.configure(mfg_images_, command_buffer_, error)) {
@@ -1254,18 +1332,24 @@ bool VulkanRenderer::ensure_images(std::uint32_t width, std::uint32_t height,
         return false;
     }
 
-    mfg_available_ = mfg_supported_ && frame_generator_.available();
-    mfg_max_mode_ = mfg_available_
-                        ? static_cast<int>(std::min<std::uint32_t>(
-                              2, frame_generator_.max_multiplier() - 1))
-                        : 0;
+    if (vfg_available_) {
+        mfg_supported_ = true;
+        mfg_available_ = true;
+        mfg_max_mode_ = vfg_.max_multiplier() - 1;
+    } else {
+        mfg_available_ = mfg_supported_ && frame_generator_.available();
+        mfg_max_mode_ = mfg_available_
+                            ? static_cast<int>(std::min<std::uint32_t>(
+                                  2, frame_generator_.max_multiplier() - 1))
+                            : 0;
+    }
     if (mfg_mode_ > mfg_max_mode_) mfg_mode_ = mfg_max_mode_;
     has_previous_ = false;
     return true;
 }
 
 VkDescriptorSet VulkanRenderer::present_set_for(VkImageView view) const {
-    for (std::uint32_t i = 0; i < 4; ++i) {
+    for (std::uint32_t i = 0; i < 5; ++i) {
         if (present_views_[i] == view) return present_sets_[i];
     }
     return VK_NULL_HANDLE;
@@ -1277,10 +1361,11 @@ void VulkanRenderer::set_mfg_mode(int mode) {
     if (mode == mfg_mode_) return;
     mfg_mode_ = mode;
     frame_generator_.reset_history();
+    vfg_.reset();
     has_previous_ = false;
 }
 
-bool VulkanRenderer::present_image(VkImageView view, bool source_hdr,
+bool VulkanRenderer::present_image(VkImageView view, std::uint32_t source_mode,
                                    std::string& error) {
     const VkDescriptorSet set = present_set_for(view);
     if (set == VK_NULL_HANDLE) {
@@ -1340,10 +1425,11 @@ bool VulkanRenderer::present_image(VkImageView view, bool source_hdr,
     source_barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     source_barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
     source_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    for (std::uint32_t i = 0; i < 4; ++i) {
+    for (std::uint32_t i = 0; i < 5; ++i) {
         if (present_views_[i] != view) continue;
         source_barrier.image = i < 2 ? color_images_[i].image
-                                     : generated_images_[i - 2].image;
+                              : i < 4 ? generated_images_[i - 2].image
+                                      : vfg_image_.image;
         vkCmdPipelineBarrier(command_buffer_,
                              VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr,
@@ -1383,7 +1469,7 @@ bool VulkanRenderer::present_image(VkImageView view, bool source_hdr,
         float exposure;
     } present_push{};
     present_push.output_hdr = hdr_output_ ? 1u : 0u;
-    present_push.source_hdr = source_hdr ? 1u : 0u;
+    present_push.source_hdr = source_mode;
     present_push.exposure = 1.0f;
     vkCmdPushConstants(command_buffer_, present_pipeline_layout_,
                        VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(present_push),
@@ -1448,6 +1534,143 @@ bool VulkanRenderer::present_image(VkImageView view, bool source_hdr,
     return true;
 }
 
+bool VulkanRenderer::upload_vfg(const VfgFrameView& frame, std::string& error) {
+    if (vfg_staging_ == VK_NULL_HANDLE || vfg_image_.image == VK_NULL_HANDLE ||
+        vfg_staging_mapped_ == nullptr || frame.pixels == nullptr) {
+        error = "VFG upload resources are incomplete";
+        return false;
+    }
+    const VkDeviceSize row_bytes = VkDeviceSize(frame.width) * 4;
+    if (row_bytes > VkDeviceSize(frame.pitch) ||
+        VkDeviceSize(frame.pitch) * frame.height > vfg_staging_size_) {
+        error = "VFG frame does not fit staging buffer";
+        return false;
+    }
+    auto* destination = static_cast<std::uint8_t*>(vfg_staging_mapped_);
+    const auto* source = static_cast<const std::uint8_t*>(frame.pixels);
+    if (frame.pitch == static_cast<int>(row_bytes)) {
+        std::memcpy(destination, source, std::size_t(row_bytes) * frame.height);
+    } else {
+        for (std::uint32_t y = 0; y < frame.height; ++y) {
+            std::memcpy(destination + VkDeviceSize(y) * row_bytes,
+                        source + VkDeviceSize(y) * frame.pitch, row_bytes);
+        }
+    }
+
+    VkResult result = vkWaitForFences(device_, 1, &fence_, VK_TRUE,
+                                      std::numeric_limits<std::uint64_t>::max());
+    if (result != VK_SUCCESS) {
+        error = std::format("vkWaitForFences(vfg): {}", result_text(result));
+        return false;
+    }
+    vkResetFences(device_, 1, &fence_);
+    vkResetCommandBuffer(command_buffer_, 0);
+    VkCommandBufferBeginInfo begin{};
+    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    vkBeginCommandBuffer(command_buffer_, &begin);
+
+    VkImageMemoryBarrier before{};
+    before.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    before.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    before.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    before.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    before.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    before.image = vfg_image_.image;
+    before.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    before.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+    before.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                         nullptr, 1, &before);
+
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.imageExtent = {frame.width, frame.height, 1};
+    vkCmdCopyBufferToImage(command_buffer_, vfg_staging_, vfg_image_.image,
+                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+
+    VkImageMemoryBarrier after = before;
+    after.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    after.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    after.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT;
+    vkCmdPipelineBarrier(command_buffer_, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
+                         nullptr, 1, &after);
+    vkEndCommandBuffer(command_buffer_);
+
+    VkSubmitInfo submit{};
+    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+    submit.commandBufferCount = 1;
+    submit.pCommandBuffers = &command_buffer_;
+    result = vkQueueSubmit(queue_, 1, &submit, fence_);
+    if (result != VK_SUCCESS) {
+        error = std::format("vkQueueSubmit(vfg upload): {}", result_text(result));
+        return false;
+    }
+    result = vkWaitForFences(device_, 1, &fence_, VK_TRUE,
+                             std::numeric_limits<std::uint64_t>::max());
+    if (result != VK_SUCCESS) {
+        error = std::format("vkWaitForFences(vfg upload): {}",
+                            result_text(result));
+        return false;
+    }
+    return true;
+}
+
+bool VulkanRenderer::render_vfg(const VideoFrame& frame, std::string& error) {
+    if (!vfg_available_ || vfg_image_.view == VK_NULL_HANDLE) {
+        error = "VFG is not ready";
+        return false;
+    }
+    if (frame.hdr != vfg_hdr_) {
+        error = "VFG source/display bit-depth mismatch";
+        return false;
+    }
+    if (frame.timestamp > 0.0 && last_source_timestamp_ > 0.0) {
+        const double delta = frame.timestamp - last_source_timestamp_;
+        if (delta > 0.002 && delta < 0.25) {
+            source_interval_s_ = source_interval_s_ > 0.0
+                                     ? source_interval_s_ * 0.75 + delta * 0.25
+                                     : delta;
+        }
+    }
+
+    const int multiplier = mfg_mode_ + 1;
+    VfgFrameView source;
+    bool has_previous = false;
+    if (!vfg_.begin(frame, multiplier, source, has_previous, error)) {
+        return false;
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    const double interval =
+        std::max(0.001, (source_interval_s_ > 0.0 ? source_interval_s_ : 1.0 / 60.0) /
+                            double(multiplier));
+    if (has_previous) {
+        for (int i = 1; i < multiplier; ++i) {
+            VfgFrameView generated;
+            if (!vfg_.generate(i, multiplier, generated, error)) return false;
+            if (i > 1) {
+                std::this_thread::sleep_until(
+                    start + std::chrono::duration<double>((i - 1) * interval));
+            }
+            if (!upload_vfg(generated, error)) return false;
+            if (!present_image(vfg_image_.view, 2, error)) return false;
+        }
+        std::this_thread::sleep_until(
+            start + std::chrono::duration<double>((multiplier - 1) * interval));
+    }
+    if (!upload_vfg(source, error)) return false;
+    if (!present_image(vfg_image_.view, 2, error)) return false;
+
+    vfg_.commit();
+    last_source_timestamp_ = frame.timestamp;
+    has_previous_ = true;
+    return true;
+}
+
 bool VulkanRenderer::render(const VideoFrame& frame, std::string& error) {
     if (device_ == VK_NULL_HANDLE || swapchain_ == VK_NULL_HANDLE) {
         error = "swapchain is not initialized";
@@ -1464,6 +1687,9 @@ bool VulkanRenderer::render(const VideoFrame& frame, std::string& error) {
         return false;
     }
     if (!ensure_images(frame.width, frame.height, error)) return false;
+    if (mfg_mode_ > 0 && vfg_available_ && frame.hdr == vfg_hdr_) {
+        return render_vfg(frame, error);
+    }
 
     VkResult result = vkWaitForFences(device_, 1, &fence_, VK_TRUE,
                                       std::numeric_limits<std::uint64_t>::max());
@@ -1705,7 +1931,7 @@ bool VulkanRenderer::render(const VideoFrame& frame, std::string& error) {
                 std::this_thread::sleep_until(
                     start + std::chrono::duration<double>(i * output_interval));
             }
-            if (!present_image(generated_images_[i].view, frame.hdr, error)) {
+            if (!present_image(generated_images_[i].view, frame.hdr ? 1u : 0u, error)) {
                 return false;
             }
         }
@@ -1715,7 +1941,7 @@ bool VulkanRenderer::render(const VideoFrame& frame, std::string& error) {
         std::this_thread::sleep_until(
             start + std::chrono::duration<double>(generated * output_interval));
     }
-    if (!present_image(color_images_[color_index_].view, frame.hdr, error)) {
+    if (!present_image(color_images_[color_index_].view, frame.hdr ? 1u : 0u, error)) {
         return false;
     }
     last_source_timestamp_ = frame.timestamp;

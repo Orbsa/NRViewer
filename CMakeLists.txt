@@ -58,6 +58,11 @@ if(NRVIEWER_NGX_INCLUDE_DIR AND NRVIEWER_NGX_LIBRARY AND NRVIEWER_NGX_RUNTIME_DI
   set(NRVIEWER_HAVE_NGX ON)
 endif()
 
+set(NRVIEWER_VFX_LIB_DIR "" CACHE PATH "Directory containing NVIDIA VFX SDK libraries and models")
+if(NOT NRVIEWER_VFX_LIB_DIR AND DEFINED ENV{NRVIEWER_VFX_LIB_DIR})
+  set(NRVIEWER_VFX_LIB_DIR "$ENV{NRVIEWER_VFX_LIB_DIR}" CACHE PATH "" FORCE)
+endif()
+
 set(PROTOCOL_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
 file(MAKE_DIRECTORY ${PROTOCOL_DIR})
 set(XDG_SHELL_XML ${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml)
@@ -127,6 +132,7 @@ add_executable(nrviewer
   src/output/wayland_window.cpp
   src/output/vulkan_renderer.cpp
   src/output/frame_generator.cpp
+  src/output/vfg_generator.cpp
   ${PROTOCOL_DIR}/xdg-shell-client-protocol.h
   ${PROTOCOL_DIR}/xdg-shell-protocol.c
   ${CMAKE_CURRENT_BINARY_DIR}/shader_spv.h
@@ -175,6 +181,11 @@ if(NRVIEWER_HAVE_NGX)
   target_compile_definitions(nrviewer PRIVATE
     NRVIEWER_HAVE_NGX=1
     NRVIEWER_NGX_RUNTIME_DIR="${NRVIEWER_NGX_RUNTIME_DIR}"
+  )
+endif()
+if(NRVIEWER_VFX_LIB_DIR)
+  target_compile_definitions(nrviewer PRIVATE
+    NRVIEWER_VFX_LIB_DIR="${NRVIEWER_VFX_LIB_DIR}"
   )
 endif()
 
